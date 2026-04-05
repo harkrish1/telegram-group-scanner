@@ -21,8 +21,8 @@ from telethon import TelegramClient, events, utils
 LOGGER = logging.getLogger("telegram_group_forwarder")
 
 IGNORED_SENDER = "Group Help"
-BLOCKED_WORD = "NA"
-BLOCKED_WORD_CASE_INSENSITIVE = False
+BLOCKED_WORDS = ["NA", "NA1", "NA2", "NA3", "NA4"]
+BLOCKED_WORD_CASE_INSENSITIVE = True
 ENABLE_BLOCKED_WORD_FILTER = True
 STATUS_MESSAGE = "Hello! I am monitoring the H1B visa channel for updates."
 STATUS_SCHEDULE_HOURS = (8, 12, 17)
@@ -51,7 +51,7 @@ class Settings:
     bot_chat_id: int | None
     source_chat: Union[int, str] | None
     ignored_sender: str
-    blocked_word: str
+    blocked_words: list[str]
     blocked_word_case_insensitive: bool
     phone_number: str | None
     session_name: str
@@ -86,7 +86,7 @@ class Settings:
             bot_chat_id=int(bot_chat_id_raw) if bot_chat_id_raw else None,
             source_chat=source_chat,
             ignored_sender=IGNORED_SENDER,
-            blocked_word=BLOCKED_WORD,
+            blocked_words=BLOCKED_WORDS,
             blocked_word_case_insensitive=BLOCKED_WORD_CASE_INSENSITIVE,
             phone_number=phone_number,
             session_name=os.getenv("SESSION_NAME", "telegram_forwarder").strip()
@@ -94,9 +94,21 @@ class Settings:
         )
 
     @property
-    def blocked_word_pattern(self) -> re.Pattern[str]:
+    def blocked_word_pattern(self) -> re.Pattern[str] | None:
+        if not self.blocked_words:
+            return None
+
         flags = re.IGNORECASE if self.blocked_word_case_insensitive else 0
-        return re.compile(rf"\b{re.escape(self.blocked_word)}\b", flags)
+        blocked_words = sorted(
+            (word.strip() for word in self.blocked_words if word.strip()),
+            key=len,
+            reverse=True,
+        )
+        if not blocked_words:
+            return None
+
+        pattern = "|".join(re.escape(word) for word in blocked_words)
+        return re.compile(rf"\b(?:{pattern})\b", flags)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -294,11 +306,16 @@ async def main() -> None:
                 return
 
             text = event.raw_text or ""
-            if ENABLE_BLOCKED_WORD_FILTER and blocked_word_pattern.search(text):
+            blocked_match = (
+                blocked_word_pattern.search(text)
+                if ENABLE_BLOCKED_WORD_FILTER and blocked_word_pattern
+                else None
+            )
+            if blocked_match:
                 LOGGER.info(
                     "Skipped message %s because it contains %r",
                     event.id,
-                    settings.blocked_word,
+                    blocked_match.group(0),
                 )
                 return
 
